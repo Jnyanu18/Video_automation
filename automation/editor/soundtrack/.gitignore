@@ -1,0 +1,4 @@
+# Downloaded and rendered audio is large and re-creatable: `python -m soundtrack setup` and `cut` rebuild it.
+library/tracks/
+library/out/
+library/**/*.pre.wav

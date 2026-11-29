@@ -60,6 +60,8 @@ services:
       COOKIE_SECURE: "true"
       # AVE is optional and degrades gracefully; unset means "unavailable", not a crash.
       EDITOR_AVE_ROOT: ${EDITOR_AVE_ROOT:-}
+      # Licensed music tracks live on the data volume, not in git (see docs/PROJECT-BRIEF.md, music section).
+      EDITOR_SOUNDTRACK_DIR: /data/soundtrack
     volumes:
       - app_data:/data
     # NO ports: section for the engine. Only Caddy reaches this container, and only on port 8787.

@@ -159,6 +159,18 @@ To run the single-service container, see section 8.
 
 ---
 
+## 7a. Music tracks
+
+The background music library is 40 Mixkit tracks (about 156 MB), under the Mixkit free licence: commercial use in projects, no attribution. The licence does not allow publishing the raw files, so the audio is never committed (`soundtrack/.gitignore` excludes it). The track catalog (`soundtrack/library/catalog.json`) is committed; it describes the tracks and contains no audio.
+
+On the server the engine reads the tracks from `EDITOR_SOUNDTRACK_DIR=/data/soundtrack` on the data volume. After the containers are up, copy the library once:
+
+```
+docker compose -f deploy/docker-compose.yml cp ./editor/soundtrack/library app:/data/soundtrack
+```
+
+Check it: `docker compose -f deploy/docker-compose.yml exec app ls /data/soundtrack/tracks | head`.
+
 ## 8. The plan from here
 
 ### Step 1: finish the consolidation (now)
