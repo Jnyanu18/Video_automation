@@ -71,7 +71,7 @@ function loadConfig(env) {
     editorUsersDir: path.resolve(env.EDITOR_USERS_DIR || path.join(__dirname, '..', 'runtime', 'users')),
     renderDir: path.resolve(env.RENDER_DIR || path.join(__dirname, '..', 'runtime', 'renders')),
     webDir: path.resolve(env.WEB_DIR || path.join(__dirname, '..', 'web', 'dist')),
-    maxUploadBytes: Math.round(num(env.MAX_UPLOAD_MB, 100) * 1048576),
+    maxUploadBytes: Math.round(num(env.MAX_UPLOAD_MB, 1200) * 1048576),
     cacheMs: num(env.RECORD_CACHE_MS, 4000),
     pollActiveMs: num(env.LIVE_POLL_ACTIVE_MS, 5000),
     pollIdleMs: num(env.LIVE_POLL_IDLE_MS, 20000),

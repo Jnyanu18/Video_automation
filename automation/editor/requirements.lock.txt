@@ -39,3 +39,7 @@ librosa==1.0.1
 soundfile==0.14.0
 
 yt-dlp==2026.10.26
+
+# Postgres driver for the studio store (STUDIO_DATABASE_URL=postgresql://...)
+psycopg==3.3.9
+psycopg-binary==3.3.9

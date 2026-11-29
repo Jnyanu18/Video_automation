@@ -1,8 +1,8 @@
 # Production stack. Run from automation/ :  docker compose -f deploy/docker-compose.yml up -d --build
 #
-# Three services, one public port surface (Caddy: 80/443). The engine is deliberately
-# NOT published: it has no authentication of its own and trusts the X-Studio-User
-# header, so anything that can reach port 8793 can read every account.
+# Two containers, one public port surface (Caddy: 80/443). The app container is the whole product: the
+# sign-in server and web app, and the editor engine beside it on loopback. The engine has no authentication
+# of its own, so it is never published, and inside the container it listens on 127.0.0.1 only.
 
 name: ai-editor
 
@@ -21,59 +21,56 @@ services:
       # The hostname Caddy gets a certificate for, e.g. yourapp.duckdns.org
       SITE_HOST: ${SITE_HOST:?set SITE_HOST in deploy/.env}
     depends_on:
-      dashboard:
+      app:
         condition: service_healthy
 
-  dashboard:
+  # Postgres holds the studio's records (projects, storyboards, queue). Not published: only the app reaches it.
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: studio
+      POSTGRES_USER: studio
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    expose:
+      - "5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U studio -d studio"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  app:
     build:
       context: ..
-      dockerfile: deploy/Dockerfile.dashboard
+      dockerfile: deploy/Dockerfile.app
     restart: unless-stopped
     env_file: .env
+    depends_on:
+      db:
+        condition: service_healthy
     environment:
-      NODE_ENV: production
       HOST: 0.0.0.0
       PORT: "8787"
-      WEB_DIR: /app/web/dist
-      UPLOAD_DIR: /data/storage
-      EDITOR_URL: http://engine:8793
-      EDITOR_USERS_DIR: /data/users
-      EDITOR_UPLOADS_DIR: /data/storage
+      STUDIO_DATABASE_URL: postgresql://studio:${POSTGRES_PASSWORD}@db:5432/studio
       # Caddy terminates TLS and forwards X-Forwarded-For; login throttling needs this.
       TRUST_PROXY: "true"
       COOKIE_SECURE: "true"
-    volumes:
-      - app_data:/data
-    expose:
-      - "8787"
-    depends_on:
-      engine:
-        condition: service_healthy
-
-  engine:
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile.engine
-    restart: unless-stopped
-    env_file: .env
-    environment:
-      EDITOR_HOST: 0.0.0.0
-      EDITOR_PORT: "8793"
-      EDITOR_USERS_DIR: /data/users
-      EDITOR_UPLOADS_DIR: /data/storage
-      EDITOR_SFX_DIR: /app/editor/assets/sfx
       # AVE is optional and degrades gracefully; unset means "unavailable", not a crash.
       EDITOR_AVE_ROOT: ${EDITOR_AVE_ROOT:-}
     volumes:
       - app_data:/data
-    # NO ports: section. This is load-bearing, not an oversight.
+    # NO ports: section for the engine. Only Caddy reaches this container, and only on port 8787.
     expose:
-      - "8793"
+      - "8787"
     # Rendering is CPU-bound; leave a core for Caddy, Node and the OS.
-    cpus: ${ENGINE_CPUS:-3.0}
-    mem_limit: ${ENGINE_MEM:-12g}
+    cpus: ${APP_CPUS:-3.0}
+    mem_limit: ${APP_MEM:-12g}
 
 volumes:
   app_data:       # per-account state, renders and uploads -- this is what to back up
+  db_data:        # Postgres data -- back this up too
   caddy_data:
   caddy_config:
