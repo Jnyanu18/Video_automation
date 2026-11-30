@@ -29,7 +29,7 @@ ENV PYTHONUNBUFFERED=1 \
 # ffmpeg: the engine's 126 call sites. fonts: burned-in captions. bash: the entrypoint waits on both processes.
 # The lib* list is what chrome-headless-shell needs to start at all.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ffmpeg ca-certificates curl bash \
+      ffmpeg ca-certificates curl bash unzip \
       fonts-dejavu-core fonts-liberation \
       libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 \
       libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2 \
