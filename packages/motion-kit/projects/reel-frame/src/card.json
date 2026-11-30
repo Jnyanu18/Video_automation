@@ -1,0 +1,19 @@
+{
+  "_note": "PLACEHOLDER defaults only. combine.py overwrites this file in a temp copy of the project with the real brand tokens for each render.",
+  "kind": "title",
+  "text": "PLACEHOLDER TITLE",
+  "sub": "PLACEHOLDER SUBLINE",
+  "width": 1080,
+  "height": 1920,
+  "fps": 30,
+  "seconds": 2.5,
+  "tokens": {
+    "brandName": "PLACEHOLDER BRAND",
+    "colors": {"bg": "#0b0b0b", "ink": "#f5f5f5", "accent": "#e4572e", "muted": "#8a8a8a"},
+    "fonts": {
+      "display": {"family": "Geist", "file": "Geist-Variable.woff2"},
+      "mono": {"family": "GeistMono", "file": "GeistMono-Variable.woff2"}
+    },
+    "logo": null
+  }
+}

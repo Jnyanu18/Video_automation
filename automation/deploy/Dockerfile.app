@@ -82,8 +82,8 @@ COPY --from=webbuild /build/dist /app/dash/web/dist
 
 # Run unprivileged. /data is the only writable path (compose mounts a volume there).
 RUN useradd --create-home --uid 10001 app \
- && mkdir -p /data/storage /data/users /data/agent_queue \
- && chown -R app:app /data /app
+ && mkdir -p /data/storage /data/users /data/agent_queue /data/soundtrack /tmp/studio-data \
+ && chown -R app:app /data /app /tmp/studio-data
 USER app
 
 COPY --chmod=0755 deploy/start-app.sh /app/start-app.sh
@@ -104,6 +104,6 @@ ENV HOST=0.0.0.0 \
 EXPOSE 8787
 # The public health check goes through the Node server (which in turn checks the engine).
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
-  CMD curl -fsS http://127.0.0.1:8787/api/session >/dev/null || exit 1
+  CMD curl -fsS "http://127.0.0.1:${PORT:-8787}/api/session" >/dev/null || exit 1
 
 CMD ["/app/start-app.sh"]

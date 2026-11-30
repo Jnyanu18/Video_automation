@@ -1,81 +1,105 @@
 # syntax=docker/dockerfile:1.7
 #
-# Render & Cloud Deployment Dockerfile for GrowthOS AI Video Studio
-# Runs both Python FastAPI (FFmpeg + faster-whisper) and Node Dashboard
+# Full Single-Container Production Image (Railway + Docker)
+# Includes: Expo web build + Node sign-in gateway + Python FastAPI engine +
+#           FFmpeg + faster-whisper + chrome-headless-shell + givemotion + Remotion motion-kit + Postgres driver.
 
-FROM node:22-bookworm-slim AS node_src
+# ---- stage 1: the Expo web export (the frontend) --------------------------------
+FROM node:22-bookworm-slim AS webbuild
+WORKDIR /build
+COPY automation/app/package.json automation/app/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY automation/app ./
+RUN npx expo export --platform web --output-dir /build/dist \
+ && test -f /build/dist/index.html
 
+# ---- stage 2: Node 22 binary source ----------------------------------------------
+FROM node:22-bookworm AS node_src
+
+# ---- stage 3: unified runtime ----------------------------------------------------
 FROM python:3.12-slim-bookworm
-
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
-# Install system dependencies: FFmpeg, fonts, and Chromium headless dependencies
+# ffmpeg: 126 call sites. fonts: burned-in captions. bash: wait -n entrypoint.
+# lib* packages are required for chrome-headless-shell (Remotion + givemotion).
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ffmpeg ca-certificates curl git \
+      ffmpeg ca-certificates curl bash \
       fonts-dejavu-core fonts-liberation \
       libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 \
       libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2 \
       libpango-1.0-0 libcairo2 \
  && rm -rf /var/lib/apt/lists/*
 
-# Install Node.js 22 from official Node image
+# Node 22 (for dashboard server, givemotion, and Remotion motion-kit)
 COPY --from=node_src /usr/local/bin/node /usr/local/bin/node
 COPY --from=node_src /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
  && ln -s /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
- && npm install -g pnpm
+ && node --version && npm --version
 
+# chrome-headless-shell for Remotion captions/cards and givemotion (CHROME_PATH)
+RUN npx --yes @puppeteer/browsers install chrome-headless-shell@stable --path /opt/chrome \
+ && ln -s "$(find /opt/chrome -type f -name chrome-headless-shell | head -n1)" /usr/bin/chrome-headless-shell \
+ && chrome-headless-shell --version
+ENV CHROME_PATH=/usr/bin/chrome-headless-shell
+
+# givemotion: creative director renderer (HTML in, MP4 out)
+RUN npm install -g givemotion@0.1.6 && givemotion --version
+
+# Remotion motion-kit (captions + reel-frame cards; sits at /app/packages/motion-kit where combine.py looks)
+WORKDIR /app/packages/motion-kit
+COPY packages/motion-kit/package.json packages/motion-kit/package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund
+COPY packages/motion-kit ./
+
+# Python dependencies (pinned lockfile including psycopg, faster-whisper, librosa, anthropic)
 WORKDIR /app
+COPY automation/editor/requirements.lock.txt /tmp/requirements.lock.txt
+RUN pip install -r /tmp/requirements.lock.txt
 
-# Install HyperFrames CLI
-WORKDIR /app/editor/app
-RUN npm init -y >/dev/null \
- && npm install --no-audit --no-fund hyperframes@0.9.72 \
- && test -x node_modules/.bin/hyperframes
-
-# Install Python requirements
-WORKDIR /app
-COPY automation/editor/requirements.txt /tmp/requirements.txt
-RUN pip install --no-cache-dir -r /tmp/requirements.txt
-
-# Pre-cache whisper model weights into /opt/models
+# Bake faster-whisper base weights so first client job never stalls downloading
 ENV HF_HOME=/opt/models
-RUN python -c "from faster_whisper import WhisperModel; WhisperModel('base', compute_type='int8')"
+RUN python -c "from faster_whisper import WhisperModel; WhisperModel('base', compute_type='int8')" \
+ && du -sh /opt/models
 
-# Copy application files
-COPY automation/package.json ./
-COPY automation/server ./server
-COPY automation/mock ./mock
-COPY automation/test/n8n-sim.cjs ./test/n8n-sim.cjs
-COPY automation/lib ./lib
-COPY automation/adapters ./adapters
-COPY automation/web/dist ./web/dist
-COPY automation/media ./media
+# ---- Python engine ---------------------------------------------------------------
 COPY automation/editor /app/editor
-COPY automation/creator-studio /app/creator-studio
+RUN test -f /app/editor/skills/givemotion/SKILL.md \
+ || (echo 'BUILD FAILED: editor/skills/givemotion/SKILL.md is missing' >&2 && exit 1)
+RUN test "$(ls -1 /app/editor/assets/sfx/*.wav 2>/dev/null | wc -l)" -ge 40 \
+ || (echo 'BUILD FAILED: editor/assets/sfx is missing the CC0 wavs' >&2 && exit 1)
+
 COPY automation/n8n/*.json /app/n8n/
 
-# Copy startup script
-COPY automation/deploy/huggingface/start.sh /app/start.sh
-RUN chmod +x /app/start.sh
+# ---- Node sign-in gateway + Expo web app -----------------------------------------
+COPY automation/package.json /app/dash/package.json
+COPY automation/server /app/dash/server
+COPY automation/lib /app/dash/lib
+COPY automation/adapters /app/dash/adapters
+COPY --from=webbuild /build/dist /app/dash/web/dist
 
-# Setup non-root user with UID 1000
-RUN useradd -m -u 1000 user \
- && mkdir -p /tmp/storage /tmp/users /tmp/models \
- && chown -R user:user /app /tmp/storage /tmp/users /tmp/models /opt/models
+# Non-root user; /data is where Railway Volume or Docker Compose volume mounts.
+RUN useradd --create-home --uid 10001 app \
+ && mkdir -p /data/storage /data/users /data/agent_queue /data/soundtrack /tmp/studio-data \
+ && chown -R app:app /data /app /tmp/studio-data
+USER app
 
-USER user
+COPY --chmod=0755 automation/deploy/start-app.sh /app/start-app.sh
 
-ENV PORT=10000 \
-    HOST=0.0.0.0 \
-    CREATOR_STUDIO_DIR=/app/creator-studio \
-    VISHNU_STUDIO_DIR=/app/creator-studio \
-    HOME=/home/user \
-    PATH=/home/user/.local/bin:$PATH
+ENV HOST=0.0.0.0 \
+    PORT=8787 \
+    NODE_ENV=production \
+    WEB_DIR=/app/dash/web/dist \
+    EDITOR_URL=http://127.0.0.1:8793 \
+    EDITOR_PORT=8793 \
+    EDITOR_SFX_DIR=/app/editor/assets/sfx \
+    DIRECTOR_WORKER=auto
 
-EXPOSE 10000 7860 8787
+EXPOSE 8787
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+  CMD curl -fsS "http://127.0.0.1:${PORT:-8787}/api/session" >/dev/null || exit 1
 
-CMD ["/app/start.sh"]
+CMD ["/app/start-app.sh"]

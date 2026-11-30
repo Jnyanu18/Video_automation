@@ -1,4 +1,4 @@
-# Railway builds from the repository root. Keep its context limited to the app.
+# Railway / root Docker builds from the repository root. Keep its context limited to the app + motion-kit.
 .git/
 .agents/
 .claude/
@@ -11,23 +11,34 @@ creator-studio/
 docs/
 new project - marketing automatio/
 opus-motion-library/
-packages/
 reelforge/
 remotion-templates/
 research/
 scratchpad/
 skills/
+third_party/
 tools/
 vishnu-studio/
 work/
 
+# Exclude motion-kit build artifacts and sample/test outputs; keep src, public, projects, render.mjs, package*.json.
+packages/revideo-kit/
+packages/motion-kit/node_modules/
+packages/motion-kit/.bundle/
+packages/motion-kit/out/
+packages/motion-kit/tests/
+packages/motion-kit/projects/*/node_modules/
+packages/motion-kit/projects/*/.bundle/
+packages/motion-kit/projects/*/out/
+
 # Local state and dependencies are never needed in the image.
-automation/app/
 automation/runtime/
 automation/server/storage/
 automation/editor/work/
 automation/editor/renders/
 automation/editor/.jobs-archive/
+automation/editor/soundtrack/library/tracks/
+automation/editor/soundtrack/library/out/
 automation/creator-studio/.agents/
 automation/creator-studio/.claude/
 **/node_modules/

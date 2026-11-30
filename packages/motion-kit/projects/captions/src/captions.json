@@ -1,0 +1,20 @@
+{
+  "_note": "PLACEHOLDER defaults only. composition.py overwrites this file in a scratch copy of the project for every render.",
+  "video": "cut.mp4",
+  "width": 1080,
+  "height": 1920,
+  "fps": 30,
+  "duration": 2.0,
+  "captions": [
+    {"text": "PLACEHOLDER CAPTION", "start": 0.0, "end": 2.0}
+  ],
+  "overlays": [],
+  "style": {
+    "fontFamily": "Geist",
+    "fontFile": null,
+    "textColor": "#FFFFFF",
+    "highlightColor": "#FFD400",
+    "position": "bottom",
+    "uppercase": false
+  }
+}
