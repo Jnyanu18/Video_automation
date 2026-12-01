@@ -191,6 +191,17 @@ class OpenAICompatClient:
             headers["Authorization"] = f"Bearer {self.api_key}"
         fallbacks = ["gemini-3.8-flash", "gemini-flash-latest", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
         fb_idx = 0
+
+        def _next_fallback() -> Optional[str]:
+            nonlocal fb_idx
+            while fb_idx < len(fallbacks) and fallbacks[fb_idx] == body.get("model"):
+                fb_idx += 1
+            if fb_idx >= len(fallbacks):
+                return None
+            m = fallbacks[fb_idx]
+            fb_idx += 1
+            return m
+
         for attempt in range(self.max_retries + 1):
             self.requests += 1
             try:
@@ -208,15 +219,16 @@ class OpenAICompatClient:
                 or (r.status_code == 404 and ("no longer available" in detail.lower() or "not_found" in detail.lower() or "not found" in detail.lower()))
             )
             if can_fallback:
-                while fb_idx < len(fallbacks) and fallbacks[fb_idx] == body.get("model"):
-                    fb_idx += 1
-                if fb_idx < len(fallbacks):
-                    next_model = fallbacks[fb_idx]
-                    fb_idx += 1
+                next_model = _next_fallback()
+                if next_model:
                     body["model"] = next_model
                     self.model = next_model
                     continue
             if r.status_code in (429, 500, 502, 503, 504) and attempt < self.max_retries:
+                if r.status_code == 503 and attempt >= 1:
+                    next_model = _next_fallback()
+                    if next_model:
+                        body["model"] = next_model
                 wait = r.headers.get("retry-after")
                 self._sleep(min(float(wait), 60.0) if wait and wait.replace(".", "", 1).isdigit() else min(2 ** attempt * 2, 30))
                 continue

@@ -231,3 +231,15 @@ def test_falls_back_on_retired_model_404():
     r = c.messages.create(messages=[{"role": "user", "content": "hi"}])
     assert r["content"][0]["text"] == "ok"
     assert c.sent[1]["model"] == "gemini-3.8-flash" and c.model == "gemini-3.8-flash"
+
+
+def test_falls_back_on_repeated_503_high_demand():
+    c = mock_client([
+        (503, {"error": {"code": 503, "message": "high demand", "status": "UNAVAILABLE"}}),
+        (503, {"error": {"code": 503, "message": "high demand", "status": "UNAVAILABLE"}}),
+        (200, chat("recovered")),
+    ])
+    r = c.messages.create(messages=[{"role": "user", "content": "hi"}])
+    assert r["content"][0]["text"] == "recovered"
+    assert [req["model"] for req in c.sent if "model" in req] == ["test-model", "test-model", "gemini-3.8-flash"]
+    assert c.model == "test-model"  # temporary 503 does not permanently overwrite the primary model
