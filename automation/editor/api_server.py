@@ -398,7 +398,10 @@ def create_app(state_file: Optional[Path] = None, renders_dir: Optional[Path] = 
     renders_dir.mkdir(parents=True, exist_ok=True)
     if state_file is None and tenant:
         state_file = work_dir / "studio_state.json"
-    store = Store(state_file or os.environ.get("EDITOR_STATE_FILE") or work_dir / "studio_state.json")
+    store = Store(
+        state_file or os.environ.get("EDITOR_STATE_FILE") or work_dir / "studio_state.json",
+        namespace=f"user:{user_id}" if tenant else None,
+    )
     
     publisher = Publisher(store, renders_dir)
     uploads_dir = tenancy.user_uploads_dir(REPO_ROOT, user_id) if tenant else None

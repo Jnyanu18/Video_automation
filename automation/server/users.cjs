@@ -18,6 +18,11 @@ function newUserId() {
   return 'u' + crypto.randomBytes(8).toString('hex');
 }
 
+function userIdForEmail(email) {
+  // Deterministic id so ephemeral container boots map the same account to the same Neon namespace.
+  return 'u' + crypto.createHash('sha256').update(normalizeEmail(email)).digest('hex').slice(0, 16);
+}
+
 function createUsers(cfg) {
   const file = cfg.usersFile || path.join(cfg.uploadDir, 'users.json');
   const dir = path.dirname(file);
@@ -67,7 +72,7 @@ function createUsers(cfg) {
     if (password.length > 200) throw new Error('The password is too long');
     const list = readAll();
     if (list.some((u) => normalizeEmail(u.email) === e)) throw new Error('An account with that email already exists: ' + e);
-    let id = newUserId();
+    let id = userIdForEmail(e);
     while (list.some((u) => u.id === id)) id = newUserId();
     const user = {
       id,
@@ -105,4 +110,4 @@ function createUsers(cfg) {
   return { file, create, setPassword, authenticate, find, get, list, count: () => readAll().length };
 }
 
-module.exports = { createUsers, newUserId, ID_RE, EMAIL_RE, normalizeEmail };
+module.exports = { createUsers, newUserId, userIdForEmail, ID_RE, EMAIL_RE, normalizeEmail };

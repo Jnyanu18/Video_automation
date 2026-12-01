@@ -68,3 +68,74 @@ def test_unknown_database_scheme_is_rejected(tmp_path):
     import pytest
     with pytest.raises(ValueError):
         Store(tmp_path / "state.json", database_url="mysql://nope")
+
+
+def test_postgres_backend_reconnects_after_idle_disconnect(tmp_path, monkeypatch):
+    import psycopg
+
+    events = []
+    rows = {}
+
+    class FakeCursor:
+        def __init__(self, data):
+            self._data = data
+
+        def fetchall(self):
+            return list(self._data)
+
+    class FakeConn:
+        def __init__(self, fail_once=False, closed=False):
+            self.fail_once = fail_once
+            self.closed = closed
+
+        def execute(self, sql, params=()):
+            events.append(("exec", sql.split()[0].lower(), self.fail_once, self.closed))
+            if self.fail_once:
+                self.fail_once = False
+                raise psycopg.OperationalError("SSL connection has been closed unexpectedly")
+            if sql.lower().startswith("select"):
+                return FakeCursor([(c, k, v) for (ns, c, k), v in rows.items() if ns == params[0]])
+            if sql.lower().startswith("insert"):
+                rows[(params[0], params[1], params[2])] = params[3]
+            elif sql.lower().startswith("delete"):
+                rows.pop((params[0], params[1], params[2]), None)
+            return FakeCursor([])
+
+        def close(self):
+            self.closed = True
+
+    conns = [FakeConn(), FakeConn(), FakeConn()]
+
+    def fake_connect(url, **kwargs):
+        events.append(("connect", kwargs.get("keepalives"), kwargs.get("connect_timeout")))
+        return conns.pop(0)
+
+    monkeypatch.setattr(psycopg, "connect", fake_connect)
+    s = Store(tmp_path / "state.json", database_url="postgresql://user:pw@host/db?sslmode=require", namespace="user:u1")
+    # Simulate Neon auto-suspend dropping the TCP socket mid-query.
+    s.db.conn.fail_once = True
+    s.put("storyboards", "sb_1", {"title": "after-wake"})
+    assert rows[("user:u1", "storyboards", "sb_1")]
+
+    # Simulate an already-closed connection discovered before the next write.
+    s.db.conn.closed = True
+    s.put("storyboards", "sb_2", {"title": "after-closed"})
+    assert rows[("user:u1", "storyboards", "sb_2")]
+    assert sum(1 for e in events if e[0] == "connect") == 3
+
+
+def test_tenant_app_uses_stable_user_namespace(tmp_path, monkeypatch):
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    import api_server
+
+    url = db_url(tmp_path)
+    monkeypatch.setenv("STUDIO_DATABASE_URL", url)
+    app1 = api_server.create_app(work_dir=tmp_path / "run1" / "u_abc", start_scheduler=False, user_id="u_abc")
+    app1.state.store.put("storyboards", "sb_1", {"title": "kept across paths"})
+
+    # Different disk path (e.g. /tmp vs /data volume), same user_id -> same database namespace.
+    app2 = api_server.create_app(work_dir=tmp_path / "run2" / "u_abc", start_scheduler=False, user_id="u_abc")
+    assert app1.state.store.db.namespace == "user:u_abc"
+    assert app2.state.store.get("storyboards", "sb_1")["title"] == "kept across paths"

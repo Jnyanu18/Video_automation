@@ -33,44 +33,82 @@ class _SqlBackend:
     """One table, one row per record. Works with Postgres (psycopg) and SQLite (sqlite3)."""
 
     def __init__(self, url: str, namespace: str):
+        self.url = url
         self.namespace = namespace
-        if url.startswith(("postgres://", "postgresql://")):
-            import psycopg  # the Postgres driver; the only extra dependency for the database backend
-            self.conn = psycopg.connect(url, autocommit=True)
+        self._is_pg = url.startswith(("postgres://", "postgresql://"))
+        self.conn = None
+        if self._is_pg:
             self.ph = "%s"
             real = "double precision"
         elif url.startswith("sqlite:///"):
-            import sqlite3
-            path = Path(url[len("sqlite:///"):])
-            path.parent.mkdir(parents=True, exist_ok=True)
-            self.conn = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
             self.ph = "?"
             real = "real"
         else:
             raise ValueError(f"{DATABASE_URL_ENV} must start with postgresql:// or sqlite:///")
-        self.conn.execute(
+        self._connect()
+        self._execute(
             f"create table if not exists studio_records ("
             f" namespace text not null, coll text not null, key text not null,"
             f" value text not null, updated_at {real} not null,"
             f" primary key (namespace, coll, key))"
         )
 
+    def _connect(self) -> None:
+        if self._is_pg:
+            import psycopg  # the Postgres driver; the only extra dependency for the database backend
+            # Keepalives + short connect timeout handle Neon serverless idle suspension cleanly.
+            self.conn = psycopg.connect(
+                self.url,
+                autocommit=True,
+                connect_timeout=15,
+                keepalives=1,
+                keepalives_idle=30,
+                keepalives_interval=10,
+                keepalives_count=3,
+            )
+        else:
+            import sqlite3
+            path = Path(self.url[len("sqlite:///"):])
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self.conn = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
+
     def _sql(self, sql: str) -> str:
         return sql.replace("?", self.ph)
 
+    def _execute(self, sql: str, params: tuple = ()):
+        q = self._sql(sql)
+        if not self._is_pg:
+            return self.conn.execute(q, params)
+        import psycopg
+        if self.conn is None or getattr(self.conn, "closed", False):
+            self._connect()
+        try:
+            return self.conn.execute(q, params)
+        except (psycopg.OperationalError, psycopg.InterfaceError):
+            try:
+                if self.conn is not None:
+                    self.conn.close()
+            except Exception:
+                pass
+            self._connect()
+            return self.conn.execute(q, params)
+
     def load_all(self) -> List[tuple]:
-        cur = self.conn.execute(self._sql("select coll, key, value from studio_records where namespace = ?"), (self.namespace,))
+        cur = self._execute("select coll, key, value from studio_records where namespace = ?", (self.namespace,))
         return cur.fetchall()
 
     def upsert(self, coll: str, key: str, value: Any) -> None:
-        self.conn.execute(self._sql(
+        self._execute(
             "insert into studio_records (namespace, coll, key, value, updated_at) values (?, ?, ?, ?, ?)"
-            " on conflict (namespace, coll, key) do update set value = excluded.value, updated_at = excluded.updated_at"
-        ), (self.namespace, coll, key, json.dumps(value, ensure_ascii=False, default=str), time.time()))
+            " on conflict (namespace, coll, key) do update set value = excluded.value, updated_at = excluded.updated_at",
+            (self.namespace, coll, key, json.dumps(value, ensure_ascii=False, default=str), time.time()),
+        )
 
     def delete(self, coll: str, key: str) -> None:
-        self.conn.execute(self._sql("delete from studio_records where namespace = ? and coll = ? and key = ?"),
-                          (self.namespace, coll, key))
+        self._execute(
+            "delete from studio_records where namespace = ? and coll = ? and key = ?",
+            (self.namespace, coll, key),
+        )
 
 
 class Store:

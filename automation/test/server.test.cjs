@@ -714,3 +714,14 @@ test('a render that is not a valid video is refused instead of being invented', 
   const r = await fetch(b.base + '/api/reels/upload', { method: 'POST', headers: { cookie, 'x-csrf-token': csrf, 'content-type': 'application/json' }, body: JSON.stringify({ uploadId: id, caption: 'Launch day. Save it.' }) });
   assert.equal(r.status, 404);
 });
+
+test('createUsers assigns deterministic account ids per email across fresh boots', () => {
+  const { createUsers, userIdForEmail, ID_RE } = require('../server/users.cjs');
+  const dir1 = fs.mkdtempSync(path.join(tmp, 'u1-'));
+  const dir2 = fs.mkdtempSync(path.join(tmp, 'u2-'));
+  const u1 = createUsers({ uploadDir: dir1 }).create('Jnyan@Example.com', 'strong-pass-123');
+  const u2 = createUsers({ uploadDir: dir2 }).create('jnyan@example.com', 'different-pass-456');
+  assert.equal(u1.id, userIdForEmail('jnyan@example.com'));
+  assert.equal(u1.id, u2.id);
+  assert.match(u1.id, ID_RE);
+});
