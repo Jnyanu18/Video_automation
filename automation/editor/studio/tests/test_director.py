@@ -192,7 +192,7 @@ def test_director_falls_back_to_gemini_when_anthropic_missing(queue, monkeypatch
     assert dw.why_not_ready() is None
 
     c = dw.make_client()
-    assert c is not None and c.model == "gemini-2.5-flash" and dw._client_model(c) == "gemini-2.5-flash"
+    assert c is not None and c.model == "gemini-3.8-flash" and dw._client_model(c) == "gemini-3.8-flash"
 
     sent = []
     def handler(request):
@@ -210,7 +210,7 @@ def test_director_falls_back_to_gemini_when_anthropic_missing(queue, monkeypatch
     assert isinstance(sent[0]["messages"][0]["content"], str)
     assert all("additionalProperties" not in json.dumps(t) for t in sent[0]["tools"])
     logbook = json.loads((queue / job["id"] / "director_log.json").read_text(encoding="utf-8"))
-    assert logbook["model"] == "gemini-2.5-flash"
+    assert logbook["model"] == "gemini-3.8-flash"
     assert logbook["cost_usd"] < 0.01
 
 

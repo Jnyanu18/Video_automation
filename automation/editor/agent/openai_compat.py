@@ -26,7 +26,7 @@ import httpx
 
 PROVIDERS = {
     "gemini": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai", "key_env": "GEMINI_API_KEY",
-               "model": "gemini-2.5-flash", "vision": True},
+               "model": "gemini-3.8-flash", "vision": True},
     "openrouter": {"base_url": "https://openrouter.ai/api/v1", "key_env": "OPENROUTER_API_KEY",
                    "model": "meta-llama/llama-3.3-70b-instruct:free"},
     "ollama": {"base_url": "http://localhost:11434/v1", "key_env": None, "model": "qwen2.5:7b"},
@@ -189,7 +189,7 @@ class OpenAICompatClient:
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
-        fallbacks = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-flash-latest"]
+        fallbacks = ["gemini-3.8-flash", "gemini-flash-latest", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
         fb_idx = 0
         for attempt in range(self.max_retries + 1):
             self.requests += 1
@@ -203,10 +203,16 @@ class OpenAICompatClient:
             if r.status_code == 200:
                 return r.json()
             detail = r.text[:400]
-            if r.status_code == 429 and ("Quota exceeded" in detail or "RESOURCE_EXHAUSTED" in detail) and fb_idx < len(fallbacks):
-                next_model = fallbacks[fb_idx]
-                fb_idx += 1
-                if next_model != body.get("model"):
+            can_fallback = (
+                (r.status_code == 429 and ("Quota exceeded" in detail or "RESOURCE_EXHAUSTED" in detail))
+                or (r.status_code == 404 and ("no longer available" in detail.lower() or "not_found" in detail.lower() or "not found" in detail.lower()))
+            )
+            if can_fallback:
+                while fb_idx < len(fallbacks) and fallbacks[fb_idx] == body.get("model"):
+                    fb_idx += 1
+                if fb_idx < len(fallbacks):
+                    next_model = fallbacks[fb_idx]
+                    fb_idx += 1
                     body["model"] = next_model
                     self.model = next_model
                     continue

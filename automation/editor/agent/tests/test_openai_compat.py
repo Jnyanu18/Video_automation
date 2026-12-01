@@ -221,3 +221,13 @@ def test_clean_tools_and_system_blocks_for_director_loop():
                             [{"role": "user", "content": [{"type": "text", "text": "Brief"}]}], True)
     assert msgs[0] == {"role": "system", "content": "System role"}
     assert msgs[1] == {"role": "user", "content": "Brief"}
+
+
+def test_falls_back_on_retired_model_404():
+    c = mock_client([
+        (404, {"error": {"code": 404, "message": "This model models/gemini-2.5-flash is no longer available to new users.", "status": "NOT_FOUND"}}),
+        (200, chat("ok")),
+    ])
+    r = c.messages.create(messages=[{"role": "user", "content": "hi"}])
+    assert r["content"][0]["text"] == "ok"
+    assert c.sent[1]["model"] == "gemini-3.8-flash" and c.model == "gemini-3.8-flash"
