@@ -58,9 +58,20 @@ def load_dotenv(path: str | Path | None = None) -> dict:
 
 
 # ---------------------------------------------------------------- Anthropic -> OpenAI
+_UNSUPPORTED_SCHEMA_KEYS = {"additionalProperties", "$defs", "$ref", "propertyNames"}
+
+
+def _clean_schema(schema: Any) -> Any:
+    if isinstance(schema, dict):
+        return {k: _clean_schema(v) for k, v in schema.items() if k not in _UNSUPPORTED_SCHEMA_KEYS}
+    if isinstance(schema, list):
+        return [_clean_schema(item) for item in schema]
+    return schema
+
+
 def convert_tools(tools: list | None) -> list:
     return [{"type": "function", "function": {"name": t["name"], "description": t.get("description", "")[:1024],
-                                              "parameters": t.get("input_schema") or {"type": "object", "properties": {}}}}
+                                              "parameters": _clean_schema(t.get("input_schema")) or {"type": "object", "properties": {}}}}
             for t in tools or []]
 
 
@@ -75,9 +86,10 @@ def _image_part(b: dict) -> dict:
     return {"type": "image_url", "image_url": {"url": f"data:{s['media_type']};base64,{s['data']}"}}
 
 
-def convert_messages(system: Optional[str], messages: list, vision: bool) -> list:
+def convert_messages(system: Optional[Any], messages: list, vision: bool) -> list:
     """Anthropic content blocks -> OpenAI chat messages. tool_result -> role:tool; images follow as a user message."""
-    out: list = [{"role": "system", "content": system}] if system else []
+    sys_text = _text_of(system) if system else ""
+    out: list = [{"role": "system", "content": sys_text}] if sys_text else []
     for m in messages:
         role, content = m["role"], m["content"]
         if isinstance(content, str):
@@ -225,9 +237,10 @@ class OpenAICompatClient:
         return sorted(m["id"] for m in r.json().get("data", []))
 
 
-def make_client_from_env(env=None) -> Optional[OpenAICompatClient]:
+def make_client_from_env(env=None, *, timeout: float = 120.0) -> Optional[OpenAICompatClient]:
     """Client for EDITOR_LLM=<provider>, or None when EDITOR_LLM is unset. Raises LLMError for missing keys."""
-    load_dotenv()
+    if env is None:
+        load_dotenv()
     e = env if env is not None else os.environ
     name = (e.get("EDITOR_LLM") or "").lower()
     if not name and e.get("GEMINI_API_KEY"):
@@ -246,4 +259,4 @@ def make_client_from_env(env=None) -> Optional[OpenAICompatClient]:
     if not base or not model:
         raise LLMError("custom provider needs EDITOR_LLM_BASE_URL and EDITOR_LLM_MODEL")
     vision = (e.get("EDITOR_LLM_VISION") or ("1" if cfg.get("vision") else "0")) in ("1", "true", "yes")
-    return OpenAICompatClient(base, key, model, vision=vision)
+    return OpenAICompatClient(base, key, model, vision=vision, timeout=timeout)

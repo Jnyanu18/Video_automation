@@ -201,3 +201,23 @@ def test_gemini_thought_signature_round_trips():
     assert block["extra_content"] == sig
     msgs = convert_messages(None, [{"role": "assistant", "content": [block]}], False)
     assert msgs[0]["tool_calls"][0]["extra_content"] == sig
+
+
+def test_clean_tools_and_system_blocks_for_director_loop():
+    tools = [{"name": "deliver", "description": "d", "input_schema": {
+        "type": "object", "additionalProperties": False,
+        "properties": {"scenes": {"type": "array", "items": {"type": "object", "additionalProperties": False,
+                                                             "properties": {"title": {"type": "string"}}}}},
+        "required": ["scenes"],
+    }}]
+    converted = convert_tools(tools)
+    params = converted[0]["function"]["parameters"]
+    assert "additionalProperties" not in params
+    assert "additionalProperties" not in params["properties"]["scenes"]["items"]
+    # Original input schema is not mutated.
+    assert tools[0]["input_schema"]["additionalProperties"] is False
+
+    msgs = convert_messages([{"type": "text", "text": "System role", "cache_control": {"type": "ephemeral"}}],
+                            [{"role": "user", "content": [{"type": "text", "text": "Brief"}]}], True)
+    assert msgs[0] == {"role": "system", "content": "System role"}
+    assert msgs[1] == {"role": "user", "content": "Brief"}

@@ -51,6 +51,7 @@ DEFAULT_MODEL = "claude-opus-5-5"
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 MAX_TOKENS = 64_000
 PRICE = {"input": 4.0, "output": 20.0, "cache_write": 5.0, "cache_read": 0.20}  # USD per MTok, Opus 5.5
+GEMINI_PRICE = {"input": 0.30, "output": 2.50, "cache_write": 0.0, "cache_read": 0.075}  # USD per MTok, Gemini Flash
 CLAIM_LOCK = "claim.lock"
 MAX_ATTEMPTS = 2
 
@@ -120,12 +121,42 @@ def brief_text(ctx: dt.JobContext) -> str:
 
 
 # ------------------------------------------------------------------ the API call
+def _is_compat_client(client: Any) -> bool:
+    return bool(getattr(client, "base_url", None))
+
+
+def _client_model(client: Any) -> str:
+    if _is_compat_client(client) and getattr(client, "model", None):
+        return str(client.model)
+    return model_name()
+
+
+def _compat_client() -> Any:
+    from agent.openai_compat import make_client_from_env
+    env = dict(os.environ)
+    d_llm = _env("DIRECTOR_LLM", "").lower()
+    if d_llm:
+        env["EDITOR_LLM"] = d_llm
+    d_model = _env("DIRECTOR_MODEL", "")
+    if d_model and not d_model.startswith("claude-"):
+        env["EDITOR_LLM_MODEL"] = d_model
+    return make_client_from_env(env, timeout=300.0)
+
+
 def make_client() -> Any:
-    key = (os.environ.get("ANTHROPIC_API_KEY") or "").strip()
-    if not key:
+    d_llm = _env("DIRECTOR_LLM", "").lower()
+    if d_llm in ("", "claude", "anthropic"):
+        key = (os.environ.get("ANTHROPIC_API_KEY") or "").strip()
+        if key:
+            import anthropic
+            return anthropic.Anthropic(api_key=key, timeout=900.0, max_retries=3)
+        if d_llm in ("claude", "anthropic"):
+            return None
+    try:
+        return _compat_client()
+    except Exception as exc:
+        log.warning("director compat client unavailable: %s", exc)
         return None
-    import anthropic
-    return anthropic.Anthropic(api_key=key, timeout=900.0, max_retries=3)
 
 
 class _State:
@@ -133,7 +164,7 @@ class _State:
 
 
 def _call(client: Any, system: List[dict], messages: List[dict]) -> Any:
-    kw = dict(model=model_name(), max_tokens=MAX_TOKENS, system=system, messages=messages, tools=dt.TOOLS,
+    kw = dict(model=_client_model(client), max_tokens=MAX_TOKENS, system=system, messages=messages, tools=dt.TOOLS,
               output_config={"effort": _env("DIRECTOR_EFFORT", "high")})
     beta = getattr(client, "beta", None)
     if _State.fallbacks and beta is not None and hasattr(beta, "messages"):
@@ -160,9 +191,10 @@ def _usage(resp: Any) -> Dict[str, int]:
     return {k: int(_get(u, k, 0) or 0) for k in ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")}
 
 
-def _cost(u: Dict[str, int]) -> float:
-    return (u["input_tokens"] * PRICE["input"] + u["output_tokens"] * PRICE["output"]
-            + u["cache_creation_input_tokens"] * PRICE["cache_write"] + u["cache_read_input_tokens"] * PRICE["cache_read"]) / 1e6
+def _cost(u: Dict[str, int], client: Any = None) -> float:
+    rates = GEMINI_PRICE if _is_compat_client(client) else PRICE
+    return (u["input_tokens"] * rates["input"] + u["output_tokens"] * rates["output"]
+            + u["cache_creation_input_tokens"] * rates["cache_write"] + u["cache_read_input_tokens"] * rates["cache_read"]) / 1e6
 
 
 def _move_cache_breakpoint(messages: List[dict]) -> None:
@@ -197,11 +229,11 @@ def run_job(job_id: str, client: Any = None) -> Dict[str, Any]:
     if client is None:
         ab.update_job(job_id, status="failed", error="director not configured",
                       note="Stopped: the studio is not set up to make films automatically yet.")
-        return {"status": "failed", "reason": "no ANTHROPIC_API_KEY"}
+        return {"status": "failed", "reason": "no ANTHROPIC_API_KEY or GEMINI_API_KEY"}
 
     max_turns = int(_env("DIRECTOR_MAX_TURNS", "70"))
     max_usd = float(_env("DIRECTOR_MAX_USD", "8.0"))
-    logbook: Dict[str, Any] = {"job": job_id, "model": model_name(), "started": time.time(), "turns": [], "cost_usd": 0.0}
+    logbook: Dict[str, Any] = {"job": job_id, "model": _client_model(client), "started": time.time(), "turns": [], "cost_usd": 0.0}
     try:
         ctx = dt.prepare_context(job)
         system = system_blocks()
@@ -211,7 +243,7 @@ def run_job(job_id: str, client: Any = None) -> Dict[str, Any]:
             _move_cache_breakpoint(messages)
             resp = _call(client, system, messages)
             u = _usage(resp)
-            logbook["cost_usd"] = round(logbook["cost_usd"] + _cost(u), 4)
+            logbook["cost_usd"] = round(logbook["cost_usd"] + _cost(u, client), 4)
             content = list(_get(resp, "content") or [])
             stop = _get(resp, "stop_reason")
             uses = [b for b in content if _get(b, "type") == "tool_use"]
@@ -346,7 +378,7 @@ class Worker:
         if recovered:
             log.info("director: re-queued %d interrupted job(s)", recovered)
         client = make_client()
-        log.info("director worker started (model %s)", model_name())
+        log.info("director worker started (model %s)", _client_model(client))
         while not self._stop.is_set():
             try:
                 heartbeat()
@@ -381,16 +413,25 @@ _lock = threading.Lock()
 
 
 def why_not_ready() -> Optional[str]:
-    if not (os.environ.get("ANTHROPIC_API_KEY") or "").strip():
-        return "ANTHROPIC_API_KEY is not set"
     missing = skills.available()
     if missing:
         return missing
+    d_llm = _env("DIRECTOR_LLM", "").lower()
+    if d_llm in ("", "claude", "anthropic") and (os.environ.get("ANTHROPIC_API_KEY") or "").strip():
+        try:
+            import anthropic  # noqa: F401
+        except ImportError:
+            return "the anthropic package is not installed"
+        return None
+    if d_llm in ("claude", "anthropic"):
+        return "ANTHROPIC_API_KEY is not set"
     try:
-        import anthropic  # noqa: F401
-    except ImportError:
-        return "the anthropic package is not installed"
-    return None
+        client = _compat_client()
+    except Exception as exc:
+        return str(exc)
+    if client is not None:
+        return None
+    return "neither ANTHROPIC_API_KEY nor GEMINI_API_KEY is set"
 
 
 def start_background() -> Optional[Worker]:

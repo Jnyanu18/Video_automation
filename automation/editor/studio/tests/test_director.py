@@ -178,9 +178,40 @@ def test_interrupted_jobs_are_requeued_once_then_failed(queue):
 
 
 def test_start_background_needs_a_key(monkeypatch):
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    for var in ("ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "EDITOR_LLM", "DIRECTOR_LLM"):
+        monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("DIRECTOR_WORKER", "auto")
     assert dw.start_background() is None
+
+
+def test_director_falls_back_to_gemini_when_anthropic_missing(queue, monkeypatch):
+    import httpx
+    for var in ("ANTHROPIC_API_KEY", "EDITOR_LLM", "DIRECTOR_LLM", "DIRECTOR_MODEL", "EDITOR_LLM_MODEL"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-gemini-key")
+    assert dw.why_not_ready() is None
+
+    c = dw.make_client()
+    assert c is not None and c.model == "gemini-2.5-flash" and dw._client_model(c) == "gemini-2.5-flash"
+
+    sent = []
+    def handler(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={
+            "choices": [{"message": {"role": "assistant", "content": "No tools needed"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 100, "completion_tokens": 20},
+        })
+
+    c._http = httpx.Client(transport=httpx.MockTransport(handler))
+    job = _job(queue)
+    dw.claim(job["id"])
+    res = dw.run_job(job["id"], c)
+    assert res["status"] == "failed"  # didn't deliver, because scripted response had no tool_calls
+    assert isinstance(sent[0]["messages"][0]["content"], str)
+    assert all("additionalProperties" not in json.dumps(t) for t in sent[0]["tools"])
+    logbook = json.loads((queue / job["id"] / "director_log.json").read_text(encoding="utf-8"))
+    assert logbook["model"] == "gemini-2.5-flash"
+    assert logbook["cost_usd"] < 0.01
 
 
 def test_rolling_cache_breakpoint_is_only_on_the_newest_user_block():
