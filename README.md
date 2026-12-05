@@ -1,4 +1,4 @@
-# AILO Studio
+# Video Studio
 
 Two products in one workspace.
 
